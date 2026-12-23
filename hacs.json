@@ -1,0 +1,6 @@
+{
+  "name": "NIBE F1245 Card",
+  "filename": "nibe-f1245-card.js",
+  "render_readme": true,
+  "homeassistant": "2024.8.0"
+}
