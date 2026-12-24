@@ -10,10 +10,11 @@
  * permission notice shall be included in all copies or substantial portions of the Software.
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
  */
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.0";
 
 const DEFAULT_ENTITIES = {
   status: "sensor.nibe_f1245_6_r_prio_eb100",
+  alarm: "sensor.boiler_room_nibe_f1245_6_r_alarm_code",
   outdoor_temp: "sensor.boiler_room_nibe_f1245_6_r_outdoor_temperature",
   compressor_state: "sensor.boiler_room_nibe_f1245_6_r_compressor_state_43427",
   compressor_starts: "sensor.boiler_room_nibe_f1245_6_r_compressor_starts_ep14_43416",
@@ -34,6 +35,7 @@ const DEFAULT_ENTITIES = {
 
 const ENTITY_LABELS = {
   status: "Priority (Prio EB100)",
+  alarm: "Alarm code",
   outdoor_temp: "Outdoor temperature (BT1)",
   compressor_state: "Compressor state (43427)",
   compressor_starts: "Compressor starts",
@@ -211,6 +213,22 @@ header { position: relative; display: flex; align-items: center; justify-content
 .bar { height: 4px; border-radius: 4px; background: rgba(120, 170, 255, 0.1); margin-top: 6px; overflow: hidden; }
 .bar > i { display: block; height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, #ff4d6d, #ffd84d, var(--nh-good)); transition: width 1s ease; box-shadow: 0 0 8px var(--nh-good); }
 
+/* alarm overlay */
+.alarm {
+  position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(88%, 380px); display: grid; justify-items: center; gap: 8px; padding: 22px 18px; text-align: center;
+  border-radius: 20px; border: 3px solid #ff2d2d; background: #b00012; color: #fff;
+  box-shadow: 0 0 0 100vmax rgba(90, 0, 10, 0.4), 0 0 40px #ff2d2d;
+  animation: alarm 1.2s ease-in-out infinite;
+}
+.alarm[hidden] { display: none; }
+.alarm:focus-visible { outline: 3px solid #fff; border-radius: 20px; }
+.alarm svg { width: 54px; height: 54px; fill: none; stroke: currentColor; stroke-width: 2; }
+.a-title { font-size: 24px; font-weight: 800; letter-spacing: .12em; }
+.a-text { font-size: 17px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.a-hint { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; opacity: .8; }
+@keyframes alarm { 50% { border-color: #fff; box-shadow: 0 0 0 100vmax rgba(90, 0, 10, 0.4), 0 0 70px #ff2d2d; } }
+
 /* degree minutes */
 .dm { display: grid; gap: 8px; padding: 12px 16px; }
 .dm-head { display: flex; justify-content: space-between; align-items: baseline; }
@@ -317,6 +335,13 @@ function template(c) {
 <ha-card>
   <div class="wrap" data-mode="idle">
     <div class="grid-bg"></div>
+
+    <button class="alarm" data-e="alarm" role="alert" hidden>
+      <svg viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3z" stroke-linejoin="round"/><path d="M12 10v5M12 18v.1" stroke-linecap="round"/></svg>
+      <span class="a-title" data-alarm-title>ALARM</span>
+      <span class="a-text" data-alarm-text></span>
+      <span class="a-hint">Tap for details</span>
+    </button>
 
     <header>
       <div class="brand">
@@ -475,8 +500,8 @@ class NibeF1245Card extends HTMLElement {
     this._config = {
       title: "NIBE F1245",
       max_cop: 6,
-      dm_start: -60,
-      dm_add: -460,
+      dm_start: -120,
+      dm_add_diff: 400,
       ...config,
       entities: { ...DEFAULT_ENTITIES, ...(config.entities || {}) },
     };
@@ -572,6 +597,17 @@ class NibeF1245Card extends HTMLElement {
     const brinePump = this._set("brine_pump", 0);
     const hmPump = this._set("hm_pump", 0);
 
+    // alarm overlay: the sensor's state is the alarm text, the number is in the alarm_code attribute
+    const alarm = this._read("alarm");
+    const code = alarm.ok ? Number(alarm.s.attributes.alarm_code ?? alarm.s.state) : NaN;
+    const text = alarm.ok ? String(alarm.s.state) : "";
+    const active = alarm.ok && (Number.isNaN(code) ? !/^(no alarm|inget larm)$/i.test(text) : code !== 0);
+    this._$(".alarm").hidden = !active;
+    if (active) {
+      this._$("[data-alarm-title]").textContent = Number.isNaN(code) ? "ALARM" : `ALARM ${code}`;
+      this._$("[data-alarm-text]").textContent = String(code) === text ? "" : text;
+    }
+
     // mode from priority text
     const st = status.ok ? String(status.s.state).toLowerCase() : "";
     let mode = "idle";
@@ -591,7 +627,8 @@ class NibeF1245Card extends HTMLElement {
     this._$$(".c-steps i").forEach((el, i) => el.classList.toggle("on", i === step));
 
     // degree minutes: the scale runs from below the add. heat threshold up to +100
-    const start = Number(c.dm_start), add = Number(c.dm_add);
+    // same numbers as pump menu 4.9.3: the add. heat value is a difference below compressor start
+    const start = Number(c.dm_start), add = start - Math.abs(Number(c.dm_add_diff));
     const min = add - 140, max = 100;
     const pos = (x) => `${(clamp((x - min) / (max - min)) * 100).toFixed(1)}%`;
     this._$(".dm-zone.add").style.width = pos(add);
@@ -662,8 +699,8 @@ const EDITOR_SCHEMA = [
     type: "grid",
     name: "",
     schema: [
-      { name: "dm_start", label: "Compressor start (degree minutes)", selector: { number: { min: -1000, max: 0, mode: "box" } } },
-      { name: "dm_add", label: "Add. heat start (degree minutes)", selector: { number: { min: -2000, max: 0, mode: "box" } } },
+      { name: "dm_start", label: "Start compressor (menu 4.9.3)", selector: { number: { min: -1000, max: 0, mode: "box" } } },
+      { name: "dm_add_diff", label: "Start diff additional heat (menu 4.9.3)", selector: { number: { min: 0, max: 2000, mode: "box" } } },
       { name: "max_cop", label: "Max COP (bar scale)", selector: { number: { min: 2, max: 10, step: 0.5, mode: "box" } } },
     ],
   },
@@ -696,8 +733,8 @@ class NibeF1245CardEditor extends HTMLElement {
     const data = {
       title: this._config.title ?? "NIBE F1245",
       max_cop: this._config.max_cop ?? 6,
-      dm_start: this._config.dm_start ?? -60,
-      dm_add: this._config.dm_add ?? -460,
+      dm_start: this._config.dm_start ?? -120,
+      dm_add_diff: this._config.dm_add_diff ?? 400,
     };
     const ents = { ...DEFAULT_ENTITIES, ...(this._config.entities || {}) };
     for (const k of Object.keys(DEFAULT_ENTITIES)) data[`entity_${k}`] = ents[k];
@@ -719,7 +756,7 @@ class NibeF1245CardEditor extends HTMLElement {
       title: value.title,
       max_cop: value.max_cop,
       dm_start: value.dm_start,
-      dm_add: value.dm_add,
+      dm_add_diff: value.dm_add_diff,
       entities,
     };
     this._config = config;

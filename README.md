@@ -15,6 +15,7 @@ An animated Lovelace card for the NIBE F1245 ground-source heat pump, based on
 
 ## Features
 
+- Red alarm overlay in the middle of the card, with the alarm number and text
 - Compressor state (stopped, starting, running, stopping), start count and run time
 - Power used, COP (with efficiency bar) and room temperature
 - Degree minutes on a scale with compressor start and additional heat thresholds
@@ -71,10 +72,12 @@ All options with their defaults. Change the entity IDs to match your installatio
 type: custom:nibe-f1245-card
 title: NIBE F1245
 max_cop: 6      # COP at full bar
-dm_start: -60   # compressor start, degree minutes
-dm_add: -460    # additional heat start, degree minutes (check your pump)
+# copy these two from pump menu 4.9.3
+dm_start: -120     # start compressor
+dm_add_diff: 400   # start diff additional heat (below compressor start: -520)
 entities:
   status: sensor.nibe_f1245_6_r_prio_eb100
+  alarm: sensor.boiler_room_nibe_f1245_6_r_alarm_code
   outdoor_temp: sensor.boiler_room_nibe_f1245_6_r_outdoor_temperature
   compressor_state: sensor.boiler_room_nibe_f1245_6_r_compressor_state_43427
   compressor_starts: sensor.boiler_room_nibe_f1245_6_r_compressor_starts_ep14_43416
